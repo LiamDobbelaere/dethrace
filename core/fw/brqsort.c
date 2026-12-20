@@ -12,7 +12,10 @@
 
 BR_RCS_ID("$Id: brqsort.c 1.1 1997/12/10 16:41:05 jon Exp $")
 
-#if defined(_MSC_VER)
+/* dethrace's physics test mode sorts as the game did: Carmageddon 1 is a Watcom build, which takes Gardner's
+ * quicksort below, not the C library's qsort an MSVC build takes. It isn't stable, so it decides the order
+ * of a model's faces of one material. */
+#if defined(_MSC_VER) && !defined(DETHRACE_PHYSTEST)
 #include <stdlib.h>
 
 void BR_RESIDENT_ENTRY BrQsort(void *basep, unsigned int nelems, unsigned int size,

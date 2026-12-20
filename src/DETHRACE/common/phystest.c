@@ -10,7 +10,7 @@
  *   settle <s>                   time after the race starts before the first scenario (default 2)
  *   scenario <name>
  *     pos <x> <y> <z>            world position, world units; y is where to look for the ground from
- *     grid                       or the race's grid place and yaw
+ *     grid                       or the race's grid place (and its yaw, unless yaw is given)
  *     ground <0|1>               1 (default): onto the nearest face above or below, as SetInitialPosition does
  *     lift <h>                   world units added to y after that
  *     yaw <degrees>              about +Y, as the race file's grid yaw (BrMatrix34PreRotateY)
@@ -18,7 +18,9 @@
  *     speed <v>                  forward, the physics' units (metres a second; v as the car holds it)
  *     vel <x> <y> <z>            or a world velocity, the same units
  *     spin <x> <y> <z>           omega, car space, radians a second
- *     seed <n>                   srand(n) as the car's placed, for the game's chance (crushes, damage)
+ *     seed <n>                   srand(n) as the car's placed, and srand(n + 7919 k) at the start of the scenario's
+ *                                k-th CrushAndDamageCar on the car (counting from 0), for the same chance crushes and
+ *                                damage as the mount, whose effects don't share the game's rand()
  *     repair <0|1>               1 (default): TotallyRepairACar first
  *     time <s>                   how long it runs
  *     keys <t> <flags>           from t seconds: a accelerate, d decelerate, l left, r right, b handbrake, - nothing
@@ -81,6 +83,7 @@ typedef struct {
     int ground;
     float lift;
     float yaw;
+    int has_yaw;
     float roll;
     float speed;
     int has_vel;
@@ -128,6 +131,7 @@ static FILE* gPT_ticks;
 static FILE* gPT_crush;
 static FILE* gPT_log;
 static int gPT_shot_wanted = -1;
+static int gPT_crush_count;
 
 #define PT_STAGE(name) \
     do { \
@@ -202,7 +206,7 @@ static int PT_LoadScript(const char* pPath) {
         } else if (strcmp(word, "lift") == 0) {
             sscanf(p, "%f", &s->lift);
         } else if (strcmp(word, "yaw") == 0) {
-            sscanf(p, "%f", &s->yaw);
+            s->has_yaw = sscanf(p, "%f", &s->yaw) == 1;
         } else if (strcmp(word, "roll") == 0) {
             sscanf(p, "%f", &s->roll);
         } else if (strcmp(word, "speed") == 0) {
@@ -335,6 +339,9 @@ void PhysTest_DoGame(void) {
     gNet_mode = eNet_mode_none;
     gProgram_state.frank_or_anniness = eFrankie;
     gProgram_state.skill_level = 1;
+    /* No pratcam: the mount has none yet, and a hit on the player's car starts a pratcam sequence, which draws from
+     * rand() before the damage does (NewPratcamSequence). */
+    gProgram_state.prat_cam_on = 0;
     PT_STAGE("AboutToLoadFirstCar");
     AboutToLoadFirstCar();
     SwitchToRealResolution();
@@ -406,7 +413,9 @@ static void PT_Place(tCar_spec* pCar, tPT_scenario* pS) {
     }
     if (pS->at_grid) {
         pos = gCurrent_race.initial_position;
-        pS->yaw = gCurrent_race.initial_yaw;
+        if (!pS->has_yaw) {
+            pS->yaw = gCurrent_race.initial_yaw;
+        }
     } else {
         pos = pS->pos;
     }
@@ -440,6 +449,7 @@ static void PT_Place(tCar_spec* pCar, tPT_scenario* pS) {
     if (pS->has_seed) {
         srand(pS->seed);
     }
+    gPT_crush_count = 0;
     if (gPT_log != NULL) {
         fprintf(gPT_log, "scenario %s: at %.5f %.5f %.5f yaw %.2f v %.5f %.5f %.5f M %.5f cmpos %.5f %.5f %.5f\n", pS->name,
             pos.v[0], pos.v[1], pos.v[2], pS->yaw, pCar->v.v[0], pCar->v.v[1], pCar->v.v[2], pCar->M,
@@ -474,7 +484,10 @@ void PhysTest_Frame(void) {
         return;
     }
     if (!gPT_stepping) {
-        gPT_now = PDGetTotalTime();
+        /* The race's clock from a whole physics step, so the frames fall on the steps the same way every run (the
+         * mount's clock starts at 0). */
+        tU32 race_time = GetTotalTime() - gRace_start;
+        gPT_now = PDGetTotalTime() + (PHYSICS_STEP_TIME - race_time % PHYSICS_STEP_TIME) % PHYSICS_STEP_TIME;
         gPT_stepping = 1;
         gPT_race_start = gPT_now;
     }
@@ -628,9 +641,26 @@ void PhysTest_Crush(tCar_spec* pCar, br_vector3* pPosition, br_vector3* pForce_c
     if (gPT_active != 2 || gPT_pending || s == NULL || gPT_crush == NULL || pCar != &gProgram_state.current_car) {
         return;
     }
+    /* The game's effects and sounds draw from the same rand() as the crush and damage, and the mount's don't: with a
+     * seed, each crush starts from its own (the seed plus 7919 times its number), on both sides alike. */
+    if (s->has_seed) {
+        srand(s->seed + 7919u * (unsigned)gPT_crush_count);
+    }
+    gPT_crush_count++;
     fprintf(gPT_crush, "%s,%.3f,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", s->name, PT_Time(), pCar2 != NULL,
         pPosition != NULL ? pPosition->v[0] : 0.0f, pPosition != NULL ? pPosition->v[1] : 0.0f,
         pPosition != NULL ? pPosition->v[2] : 0.0f, pForce_car_space->v[0], pForce_car_space->v[1], pForce_car_space->v[2]);
+}
+
+/* DoDamage's roll for the player's car (single player): the system, the energy, the nastiness, whether it hurt. */
+void PhysTest_Damage(tCar_spec* pCar, int pType, float pMagnitude, float pNastiness, int pRoll) {
+    tPT_scenario* s = PT_Current();
+
+    if (gPT_active != 2 || gPT_pending || s == NULL || gPT_crush == NULL || pCar != &gProgram_state.current_car) {
+        return;
+    }
+    fprintf(gPT_crush, "%s,%.3f,damage,%d,%.6f,%.6f,%d,%d,0\n", s->name, PT_Time(), pType, pMagnitude, pNastiness,
+        (int)(pNastiness * pMagnitude * 1500.0f), pRoll);
 }
 
 /* Before the window's buffers swap (the 3dfx renderer's frame drawn): the shot this frame wants, if any, from the

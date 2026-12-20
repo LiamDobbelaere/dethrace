@@ -15,6 +15,7 @@ void PhysTest_Frame(void);
 void PhysTest_OverrideKeys(tCar_spec* pCar);
 void PhysTest_Camera(void);
 void PhysTest_AfterPhysicsStep(void);
+void PhysTest_Damage(tCar_spec* pCar, int pType, float pMagnitude, float pNastiness, int pRoll);
 void PhysTest_Crush(tCar_spec* pCar, br_vector3* pPosition, br_vector3* pForce_car_space, tCar_spec* pCar2);
 
 #endif

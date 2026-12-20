@@ -1,3 +1,4 @@
+#include "phystest.h"
 #include "crush.h"
 #include "brender.h"
 #include "car.h"
@@ -617,8 +618,16 @@ void DoDamage(tCar_spec* pCar, tDamage_type pDamage_type, float pMagnitude, floa
     if (pCar->driver >= eDriver_net_human) {
         if (gNet_mode != eNet_mode_none) {
             DamageUnit2(pCar, pDamage_type, pNastiness * pMagnitude * 15.0f);
-        } else if (PercentageChance(pNastiness * pMagnitude * 1500.0f)) {
-            DamageUnit2(pCar, pDamage_type, pNastiness * pMagnitude * 30.0f);
+        } else {
+#ifdef DETHRACE_PHYSTEST
+            int roll = PercentageChance(pNastiness * pMagnitude * 1500.0f);
+            PhysTest_Damage(pCar, pDamage_type, pMagnitude, pNastiness, roll);
+            if (roll) {
+#else
+            if (PercentageChance(pNastiness * pMagnitude * 1500.0f)) {
+#endif
+                DamageUnit2(pCar, pDamage_type, pNastiness * pMagnitude * 30.0f);
+            }
         }
     } else {
         DamageUnit2(pCar, pDamage_type, pNastiness * pMagnitude * 10.0f * ((gCurrent_race.suggested_rank < 10 ? 0.5 : gCurrent_race.suggested_rank) / 20.0 + 1.0));

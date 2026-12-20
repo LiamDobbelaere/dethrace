@@ -130,8 +130,11 @@ static int gPT_pending;
 static FILE* gPT_ticks;
 static FILE* gPT_crush;
 static FILE* gPT_log;
+static FILE* gPT_probe;
 static int gPT_shot_wanted = -1;
 static int gPT_crush_count;
+static int gPT_normalise_reset;
+static int gPT_slide_reset;
 
 #define PT_STAGE(name) \
     do { \
@@ -327,10 +330,14 @@ void PhysTest_DoGame(void) {
     gPT_ticks = PT_Open("ticks.csv");
     gPT_crush = PT_Open("crush.csv");
     gPT_log = PT_Open("log.txt");
+    gPT_probe = PT_Open("probe.csv");
+    if (gPT_probe != NULL) {
+        fprintf(gPT_probe, "scenario,t,probe,d0,d1,d2,d3,w0x,w0y,w0z,w1x,w1y,w1z,w2x,w2y,w2z,w3x,w3y,w3z,m00,m01,m02,m10,m11,m12,m20,m21,m22,m30,m31,m32,wp2x,wp2y,wp2z\n");
+    }
     if (gPT_ticks != NULL) {
         fprintf(gPT_ticks, "scenario,t,px,py,pz,vx,vy,vz,wx,wy,wz,rx,ry,rz,ux,uy,uz,fx,fy,fz,vcx,vcy,vcz,keys,curvature,gear,"
                            "revs,acc_force,brake_force,wheels_on_ground,oldd0,oldd1,oldd2,oldd3,"
-                           "d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,knackered,M,wheel_slip,material0\n");
+                           "d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,knackered,M,wheel_slip,material0,faces,f0nx,f0ny,f0nz,f0d,f0v0x,f0v0z,f1ny,f1d\n");
     }
     if (gPT_crush != NULL) {
         fprintf(gPT_crush, "scenario,t,other,px,py,pz,fx,fy,fz\n");
@@ -450,8 +457,11 @@ static void PT_Place(tCar_spec* pCar, tPT_scenario* pS) {
         srand(pS->seed);
     }
     gPT_crush_count = 0;
+    gPT_normalise_reset = 1;
+    gPT_slide_reset = 1;
     if (gPT_log != NULL) {
-        fprintf(gPT_log, "scenario %s: at %.5f %.5f %.5f yaw %.2f v %.5f %.5f %.5f M %.5f cmpos %.5f %.5f %.5f\n", pS->name,
+        /* Full precision (%.9g round-trips a float): the mount's runner places its car from these. */
+        fprintf(gPT_log, "scenario %s: at %.9g %.9g %.9g yaw %.9g v %.9g %.9g %.9g M %.9g cmpos %.9g %.9g %.9g\n", pS->name,
             pos.v[0], pos.v[1], pos.v[2], pS->yaw, pCar->v.v[0], pCar->v.v[1], pCar->v.v[2], pCar->M,
             pCar->cmpos.v[0], pCar->cmpos.v[1], pCar->cmpos.v[2]);
         fflush(gPT_log);
@@ -464,6 +474,9 @@ void PhysTest_Finish(void) {
     }
     if (gPT_crush != NULL) {
         fclose(gPT_crush);
+    }
+    if (gPT_probe != NULL) {
+        fclose(gPT_probe);
     }
     if (gPT_log != NULL) {
         fprintf(gPT_log, "done\n");
@@ -631,7 +644,54 @@ void PhysTest_AfterPhysicsStep(void) {
     for (i = 0; i < 12; i++) {
         fprintf(gPT_ticks, ",%d", car->damage_units[i].damage_level);
     }
-    fprintf(gPT_ticks, ",%d,%.5f,%d,%d\n", car->knackered, car->M, car->wheel_slip, car->material_index[0]);
+    fprintf(gPT_ticks, ",%d,%.5f,%d,%d,%d", car->knackered, car->M, car->wheel_slip, car->material_index[0],
+        car->box_face_end - car->box_face_start);
+    {
+        /* The first two faces the car's box gathered (gFace_list__car), to tell which faces each side found. */
+        extern tFace_ref gFace_list__car[150];
+        tFace_ref* f0 = car->box_face_end > car->box_face_start ? &gFace_list__car[car->box_face_start] : NULL;
+        tFace_ref* f1 = car->box_face_end > car->box_face_start + 1 ? &gFace_list__car[car->box_face_start + 1] : NULL;
+        fprintf(gPT_ticks, ",%.7f,%.7f,%.7f,%.7f,%.6f,%.6f,%.7f,%.7f\n", f0 ? f0->normal.v[0] : 0.f, f0 ? f0->normal.v[1] : 0.f,
+            f0 ? f0->normal.v[2] : 0.f, f0 ? f0->d : 0.f, f0 ? f0->v[0].v[0] : 0.f, f0 ? f0->v[0].v[2] : 0.f,
+            f1 ? f1->normal.v[1] : 0.f, f1 ? f1->d : 0.f);
+    }
+}
+
+/* Inside CalcForce, for the player's car: the wheels' distances and places at a named point (full precision). */
+void PhysTest_Probe(tCar_spec* pCar, const char* pName, br_scalar* pD, br_vector3* pWheel_pos) {
+    tPT_scenario* s = PT_Current();
+    int i;
+
+    if (gPT_active != 2 || gPT_pending || s == NULL || gPT_probe == NULL || pCar != &gProgram_state.current_car) {
+        return;
+    }
+    fprintf(gPT_probe, "%s,%.3f,%s", s->name, (float)(int)(gLast_mechanics_time + PHYSICS_STEP_TIME + gRace_start - gPT_scenario_start) / 1000.0f, pName);
+    for (i = 0; i < 4; i++) {
+        fprintf(gPT_probe, ",%.9g", pD[i]);
+    }
+    for (i = 0; i < 4; i++) {
+        fprintf(gPT_probe, ",%.9g,%.9g,%.9g", pWheel_pos[i].v[0], pWheel_pos[i].v[1], pWheel_pos[i].v[2]);
+    }
+    for (i = 0; i < 12; i++) {
+        fprintf(gPT_probe, ",%.9g", pCar->car_master_actor->t.t.mat.m[i / 3][i % 3]);
+    }
+    fprintf(gPT_probe, ",%.9g,%.9g,%.9g\n", pCar->wpos[2].v[0], pCar->wpos[2].v[1], pCar->wpos[2].v[2]);
+}
+
+/* ResetOldmat's count of steps to the matrices' squaring up starts again with each scenario. */
+int PhysTest_TakeNormaliseReset(void) {
+    int reset = gPT_normalise_reset;
+
+    gPT_normalise_reset = 0;
+    return reset;
+}
+
+/* CalcForce's slide_dist (a static shared by every car) starts again with each scenario too. */
+int PhysTest_TakeSlideReset(void) {
+    int reset = gPT_slide_reset;
+
+    gPT_slide_reset = 0;
+    return reset;
 }
 
 /* At the start of CrushAndDamageCar, for the player's car. */

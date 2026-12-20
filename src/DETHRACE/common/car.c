@@ -1194,6 +1194,13 @@ void ResetOldmat(void) {
         car = gActive_car_list[i];
         BrMatrix34Copy(&car->oldmat, &car->car_master_actor->t.t.mat);
     }
+#ifdef DETHRACE_PHYSTEST
+    /* The test mode restarts the count as it places the car, as the mount's runner does, so both square the matrix up
+     * on the same steps. */
+    if (PhysTest_TakeNormaliseReset()) {
+        normalise_count = 0;
+    }
+#endif
     normalise_count++;
     if (normalise_count > 50) {
         normalise_count = 0;
@@ -2026,6 +2033,16 @@ void RotateCar(tCollision_info* c, br_scalar dt) {
     br_scalar rad_squared;
     int steps;
     int i;
+#ifdef DETHRACE_PHYSTEST
+    {
+        br_scalar pt[4];
+        pt[0] = c->omega.v[0];
+        pt[1] = c->omega.v[1];
+        pt[2] = c->omega.v[2];
+        pt[3] = dt;
+        PhysTest_Probe((tCar_spec*)c, "rotate", pt, ((tCar_spec*)c)->wpos);
+    }
+#endif
 
     rad_squared = BrVector3LengthSquared(&c->omega) * dt;
     BrVector3Copy(&c->oldomega, &c->omega);
@@ -2156,6 +2173,21 @@ void AddDrag(tCar_spec* c, br_scalar dt) {
     BrVector3Accumulate(&c->v, &b);
     ts = drag_multiplier * BrVector3Length(&c->omega);
     BrVector3Scale(&b, &c->omega, ts);
+#ifdef DETHRACE_PHYSTEST
+    {
+        br_scalar pd[4];
+        br_vector3 pv[4];
+        pd[0] = drag_multiplier;
+        pd[1] = ts;
+        pd[2] = vol != NULL ? 1.0f : 0.0f;
+        pd[3] = c->water_depth_factor;
+        pv[0] = c->omega;
+        pv[1] = c->v;
+        pv[2] = b;
+        pv[3] = c->I;
+        PhysTest_Probe(c, "drag", pd, pv);
+    }
+#endif
     ApplyTorque(c, &b);
 }
 
@@ -2263,6 +2295,11 @@ void CalcForce(tCar_spec* c, br_scalar dt) {
     fb.v[1] = 0.0f;
     fb.v[2] = 0.0f;
 #endif
+#ifdef DETHRACE_PHYSTEST
+    if (PhysTest_TakeSlideReset()) {
+        slide_dist = 0.0f;
+    }
+#endif
     mat = &c->car_master_actor->t.t.mat;
     mat_list = gCurrent_race.material_modifiers;
     vol = c->last_special_volume;
@@ -2282,11 +2319,19 @@ void CalcForce(tCar_spec* c, br_scalar dt) {
     if (c->last_special_volume && c->last_special_volume->material_modifier_index) {
         c->material_index[3] = c->material_index[2] = c->material_index[1] = c->material_index[0] = c->last_special_volume->material_modifier_index;
     }
+#ifdef DETHRACE_PHYSTEST
+    PhysTest_Probe(c, "floor", d, wheel_pos);
+#endif
     for (n = 0; n < 4; n++) {
         BrMatrix34TApplyV(&norm[n], &c->nor[n], mat);
         if (mat_list[c->material_index[n]].bumpiness) {
             DoBumpiness(c, wheel_pos, norm, d, n);
         }
+#ifdef DETHRACE_PHYSTEST
+        if (n == 3) {
+            PhysTest_Probe(c, "bumped", d, wheel_pos);
+        }
+#endif
         if (d[n] >= -0.5f && d[n] <= c->susp_height[n >> 1] + c->wheel_dam_offset[n ^ 2] * WORLD_SCALE_D) {
             BrVector3Accumulate(&c->road_normal, &norm[n]);
             normnum++;
@@ -2311,6 +2356,16 @@ void CalcForce(tCar_spec* c, br_scalar dt) {
         }
         c->oldd[n] = d[n];
     }
+#ifdef DETHRACE_PHYSTEST
+    {
+        br_vector3 pv[4];
+        pv[0] = t;
+        pv[1] = f;
+        pv[2] = c->road_normal;
+        pv[3] = norm[0];
+        PhysTest_Probe(c, "susp", force, pv);
+    }
+#endif
     if (c->driver <= eDriver_non_car || !c->wall_climber_mode || (!c->road_normal.v[0] && !c->road_normal.v[1] && !c->road_normal.v[2])) {
         if (vol) {
             ts = c->water_depth_factor * (1 - vol->gravity_multiplier);
@@ -2427,6 +2482,30 @@ void CalcForce(tCar_spec* c, br_scalar dt) {
         }
         fbk = fbk / c->friction_elipticity;
         modf = BR_LENGTH2(fbi, fbk) / 2;
+#ifdef DETHRACE_PHYSTEST
+        {
+            br_scalar pd[4];
+            br_vector3 pv[4];
+            pd[0] = fbi;
+            pd[1] = fbk;
+            pd[2] = ffi;
+            pd[3] = ffk;
+            pv[0] = vplane;
+            pv[1] = rightplane;
+            pv[2] = a;
+            pv[3] = f;
+            PhysTest_Probe(c, "friction", pd, pv);
+            pd[0] = deltaomega;
+            pd[1] = max_retardation;
+            pd[2] = ts2;
+            pd[3] = front_retardation;
+            pv[0] = c->velocity_car_space;
+            pv[1] = c->road_normal;
+            pv[2] = c->omega;
+            pv[3] = t;
+            PhysTest_Probe(c, "friction2", pd, pv);
+        }
+#endif
         GetOilFrictionFactors(c, &fl_oil_factor,
             &fr_oil_factor,
             &rl_oil_factor,
@@ -2669,12 +2748,42 @@ void CalcForce(tCar_spec* c, br_scalar dt) {
         c->max_force_rear = 0;
         StopSkid(c);
     }
+#ifdef DETHRACE_PHYSTEST
+    {
+        br_vector3 pv[4];
+        pv[0] = t;
+        pv[1] = f;
+        pv[2] = fb;
+        /* ff is only set with a wheel on the ground: the mount's starts at zero. */
+        if (normnum) {
+            pv[3] = ff;
+        } else {
+            BrVector3Set(&pv[3], 0.0f, 0.0f, 0.0f);
+        }
+        PhysTest_Probe(c, "torque", force, pv);
+    }
+#endif
     c->number_of_wheels_on_ground = normnum;
     BrMatrix34ApplyV(&b, &f, mat);
     BrVector3Scale(&a, &t, dt);
     ApplyTorque(c, &a);
     BrVector3Scale(&a, &b, (dt / c->M));
     BrVector3Accumulate(&c->v, &a);
+#ifdef DETHRACE_PHYSTEST
+    {
+        br_scalar pd[4];
+        br_vector3 pv[4];
+        pd[0] = slide_dist;
+        pd[1] = c->speed;
+        pd[2] = (br_scalar)c->gear;
+        pd[3] = (br_scalar)c->bounce_rate;
+        pv[0] = c->omega;
+        pv[1] = c->v;
+        pv[2] = b;
+        pv[3] = a;
+        PhysTest_Probe(c, "slide", pd, pv);
+    }
+#endif
     if (c->speed < MIN_SPEED && (!(c->keys.acc || c->joystick.acc > 0) || c->gear == 0) && !(c->keys.dec || c->joystick.dec > 0) && !c->bounce_rate) {
         if (BrVector3Length(&c->omega) < 0.05) {
             ts = (vol) ? ((BrVector3Length(&b) / (((c->driver > eDriver_non_car) && c->underwater_ability) ? (1 - (1 - vol->gravity_multiplier) * 0.6) : vol->gravity_multiplier)) / BrFloatToScalar(gGravity_multiplier)) : BrVector3Length(&b);
@@ -3024,6 +3133,21 @@ int CollCheck(tCollision_info* c, br_scalar dt) {
                 M.m[i][j] = BrVector3Dot(&n[i], &a);
             }
         }
+#ifdef DETHRACE_PHYSTEST
+        {
+            br_scalar pd[4];
+            br_vector3 pv[4];
+            pd[0] = (br_scalar)k;
+            pd[1] = d[0];
+            pd[2] = k > 1 ? d[1] : 0.0f;
+            pd[3] = M.m[0][0];
+            pv[0] = r[0];
+            pv[1] = n[0];
+            pv[2] = c->omega;
+            pv[3] = c->velocity_car_space;
+            PhysTest_Probe((tCar_spec*)c, "coll", pd, pv);
+        }
+#endif
         switch (k) {
         case 1:
             ts = SinglePointColl(f, &M, d);
@@ -3041,6 +3165,24 @@ int CollCheck(tCollision_info* c, br_scalar dt) {
         default:
             break;
         }
+#ifdef DETHRACE_PHYSTEST
+        {
+            br_scalar pd[4];
+            br_vector3 pv[4];
+            pd[0] = ts;
+            pd[1] = f[0];
+            pd[2] = k > 1 ? f[1] : 0.0f;
+            pd[3] = k > 2 ? f[2] : 0.0f;
+            pv[0] = tau[0];
+            pv[1] = k > 1 ? r[1] : r[0];
+            pv[2] = k > 1 ? n[1] : n[0];
+            BrVector3Set(&pv[3], M.m[0][1], M.m[1][0], M.m[1][1]);
+            if (k < 2) {
+                BrVector3Set(&pv[3], 0.0f, 0.0f, 0.0f);
+            }
+            PhysTest_Probe((tCar_spec*)c, "solved", pd, pv);
+        }
+#endif
         if (k > 3) {
             k = 3;
         }

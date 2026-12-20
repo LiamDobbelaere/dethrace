@@ -1,5 +1,6 @@
 // car.c + stuff.c
 
+#include "phystest.h"
 #include "car.h"
 #include "brender.h"
 #include "brucetrk.h"
@@ -1414,6 +1415,9 @@ void ApplyPhysicsToCars(tU32 last_frame_time, tU32 pTime_difference) {
         } while (old_num_cars < gNum_cars_and_non_cars);
         gMechanics_time_sync -= time_step;
         gLast_mechanics_time += time_step;
+#ifdef DETHRACE_PHYSTEST
+        PhysTest_AfterPhysicsStep();
+#endif
     }
     gMechanics_time_sync = 1;
     SendCarData(gLast_mechanics_time);
@@ -3431,6 +3435,9 @@ void CrashNoise(br_vector3* pForce, br_vector3* position, int material) {
 // IDA: void __usercall CrushAndDamageCar(tCar_spec *c@<EAX>, br_vector3 *pPosition@<EDX>, br_vector3 *pForce_car_space@<EBX>, tCar_spec *car2@<ECX>)
 // FUNCTION: CARM95 0x004825a8
 void CrushAndDamageCar(tCar_spec* c, br_vector3* pPosition, br_vector3* pForce_car_space, tCar_spec* car2) {
+#ifdef DETHRACE_PHYSTEST
+    PhysTest_Crush(c, pPosition, pForce_car_space, car2);
+#endif
     br_vector3 force;
     br_vector3 force2;
     br_vector3 position;

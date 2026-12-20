@@ -1,3 +1,4 @@
+#include "phystest.h"
 #include "mainloop.h"
 #include "brender.h"
 #include "car.h"
@@ -604,6 +605,9 @@ tRace_result MainGameLoop(void) {
     PrintMemoryDump(0, "ABOUT TO ENTER MAINLOOP");
 
     do {
+#ifdef DETHRACE_PHYSTEST
+        PhysTest_Frame();
+#endif
         frame_start_time = GetTotalTime();
         CyclePollKeys();
         CheckSystemKeys(1);
@@ -649,6 +653,9 @@ tRace_result MainGameLoop(void) {
         }
         gOur_pos = &gSelf->t.t.translate.t;
         PositionExternalCamera(&gProgram_state.current_car, camera_period);
+#ifdef DETHRACE_PHYSTEST
+        PhysTest_Camera();
+#endif
         BrActorToActorMatrix34(&gCamera_to_world, gCamera, gUniverse_actor);
         BrActorToActorMatrix34(&gRearview_camera_to_world, gRearview_camera, gUniverse_actor);
         gCamera_to_horiz_angle = FastScalarArcTan2(gCamera_to_world.m[2][1], gCamera_to_world.m[1][1]);

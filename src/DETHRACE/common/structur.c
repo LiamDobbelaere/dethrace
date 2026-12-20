@@ -1,3 +1,4 @@
+#include "phystest.h"
 #include "structur.h"
 #include "car.h"
 #include "controls.h"
@@ -709,6 +710,11 @@ void InitialiseProgramState(void) {
 // FUNCTION: CARM95 0x00414d8a
 void DoProgram(void) {
     InitialiseProgramState();
+#ifdef DETHRACE_PHYSTEST
+    if (PhysTest_Active()) {
+        PhysTest_DoGame();
+    }
+#endif
     do {
         switch (gProgram_state.prog_status) {
         case eProg_intro:

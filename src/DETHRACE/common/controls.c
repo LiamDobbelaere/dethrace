@@ -1,3 +1,4 @@
+#include "phystest.h"
 #include "controls.h"
 
 #include "brender.h"
@@ -2037,6 +2038,9 @@ void PollCarControls(tU32 pTime_difference) {
         c->keys = keys;
         c->joystick = joystick;
     }
+#ifdef DETHRACE_PHYSTEST
+    PhysTest_OverrideKeys(&gProgram_state.current_car);
+#endif
 }
 
 // IDA: void __usercall PollCameraControls(tU32 pTime_difference@<EAX>)

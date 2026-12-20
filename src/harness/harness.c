@@ -340,6 +340,16 @@ int Harness_ProcessCommandLine(int* argc, char* argv[]) {
     char* val;
     for (i = 1; i < *argc;) {
         int consumed = -1;
+#ifdef DETHRACE_PHYSTEST
+        {
+            extern int PhysTest_ParseArgs(int* pIndex, int argc, char* argv[]);
+            int k = i;
+            if (PhysTest_ParseArgs(&k, *argc, argv)) {
+                consumed = k - i + 1;
+                goto phystest_consumed;
+            }
+        }
+#endif
 
         if (strcasecmp(argv[i], "--game") == 0) {
             if (i < *argc + 1) {
@@ -447,6 +457,9 @@ int Harness_ProcessCommandLine(int* argc, char* argv[]) {
             }
         }
 
+#ifdef DETHRACE_PHYSTEST
+    phystest_consumed:
+#endif
         if (consumed > 0) {
             // shift args downwards
             for (j = i; j < *argc - consumed; j++) {

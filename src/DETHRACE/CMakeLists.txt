@@ -115,6 +115,8 @@ target_sources(dethrace PRIVATE
     common/brucetrk.h
     common/car.c
     common/car.h
+    common/phystest.c
+    common/phystest.h
     common/controls.c
     common/controls.h
     common/crush.c

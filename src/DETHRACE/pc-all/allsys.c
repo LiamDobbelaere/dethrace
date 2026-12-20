@@ -747,6 +747,15 @@ void PDGetMousePosition(int* pX_coord, int* pY_coord) {
 // IDA: int __cdecl PDGetTotalTime()
 // FUNCTION: CARM95 0x004a83c5
 int PDGetTotalTime(void) {
+#ifdef DETHRACE_PHYSTEST
+    {
+        extern int PhysTest_Clock(tU32* pNow);
+        tU32 now;
+        if (PhysTest_Clock(&now)) {
+            return now;
+        }
+    }
+#endif
     return gHarness_platform.GetTicks();
 }
 

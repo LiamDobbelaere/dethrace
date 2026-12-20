@@ -331,6 +331,28 @@ static void SDL2_Harness_CreateWindow(const char* title, int width, int height, 
     viewport.scale_y = 1;
 }
 
+#ifdef DETHRACE_PHYSTEST
+/* glReadPixels from the back buffer, for the physics test's shots. */
+static void PhysTest_ReadPixels(int pWidth, int pHeight, unsigned char* pRgb) {
+    typedef void(__stdcall * tReadPixels)(int, int, int, int, unsigned int, unsigned int, void*);
+    typedef void(__stdcall * tPixelStorei)(unsigned int, int);
+    typedef void(__stdcall * tReadBuffer)(unsigned int);
+    tReadPixels read_pixels = (tReadPixels)SDL2_GL_GetProcAddress("glReadPixels");
+    tPixelStorei pixel_storei = (tPixelStorei)SDL2_GL_GetProcAddress("glPixelStorei");
+    tReadBuffer read_buffer = (tReadBuffer)SDL2_GL_GetProcAddress("glReadBuffer");
+    if (read_pixels == NULL) {
+        return;
+    }
+    if (read_buffer != NULL) {
+        read_buffer(0x0405); /* GL_BACK */
+    }
+    if (pixel_storei != NULL) {
+        pixel_storei(0x0D05, 1); /* GL_PACK_ALIGNMENT */
+    }
+    read_pixels(0, 0, pWidth, pHeight, 0x1907 /* GL_RGB */, 0x1401 /* GL_UNSIGNED_BYTE */, pRgb);
+}
+#endif
+
 static void SDL2_Harness_Swap(br_pixelmap* back_buffer) {
     int i;
     int dest_pitch;
@@ -340,6 +362,14 @@ static void SDL2_Harness_Swap(br_pixelmap* back_buffer) {
     SDL2_Harness_ProcessWindowMessages();
 
     if (gl_context != NULL) {
+#ifdef DETHRACE_PHYSTEST
+        {
+            extern void PhysTest_BeforeSwap(void (*pRead_pixels)(int, int, unsigned char*), int pWidth, int pHeight);
+            int w, h;
+            SDL2_GetWindowSize(window, &w, &h);
+            PhysTest_BeforeSwap(PhysTest_ReadPixels, w, h);
+        }
+#endif
         SDL2_GL_SwapWindow(window);
     } else {
         src_pixels = back_buffer->pixels;

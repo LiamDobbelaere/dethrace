@@ -19,6 +19,7 @@ void PhysTest_Damage(tCar_spec* pCar, int pType, float pMagnitude, float pNastin
 void PhysTest_Probe(tCar_spec* pCar, const char* pName, br_scalar* pD, br_vector3* pWheel_pos);
 int PhysTest_TakeNormaliseReset(void);
 int PhysTest_TakeSlideReset(void);
+void PhysTest_CrushPoint(tCar_spec* pCar, int pPoint, br_vector3* pEnergy, br_scalar pTotal, br_vector3* pMovement, br_vector3* pBend, br_vector3* pTarget);
 void PhysTest_Crush(tCar_spec* pCar, br_vector3* pPosition, br_vector3* pForce_car_space, tCar_spec* pCar2);
 
 #endif

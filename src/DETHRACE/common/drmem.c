@@ -307,6 +307,19 @@ void MAMSInitMem(void) {
 void PrintMemoryDump(int pFlags, char* pTitle) {
 }
 
+#ifdef DETHRACE_PHYSTEST
+/* The test mode hands out rising addresses in allocation order, as a fresh heap does, and frees nothing: BRender sorts
+ * a model's faces by their material's address (prepmesh.c FacesCompare), so a heap that hands freed blocks back out of
+ * order gives a face order that depends on the machine's heap, not the game. Past the arena it falls back to malloc. */
+#define PT_ARENA_SIZE ((size_t)1 << 30)
+static char* gPT_arena;
+static size_t gPT_arena_used;
+
+size_t PhysTest_ArenaUsed(void) {
+    return gPT_arena_used;
+}
+#endif
+
 // IDA: void* __cdecl DRStdlibAllocate(br_size_t size, br_uint_8 type)
 // FUNCTION: CARM95 0x00463def
 void* DRStdlibAllocate(br_size_t size, br_uint_8 type) {
@@ -317,6 +330,16 @@ void* DRStdlibAllocate(br_size_t size, br_uint_8 type) {
     if (size == 0) {
         return NULL;
     } else {
+#ifdef DETHRACE_PHYSTEST
+        if (gPT_arena == NULL) {
+            gPT_arena = malloc(PT_ARENA_SIZE);
+        }
+        if (gPT_arena != NULL && gPT_arena_used + size <= PT_ARENA_SIZE) {
+            p = gPT_arena + gPT_arena_used;
+            gPT_arena_used += (size + 15) & ~(size_t)15;
+            return p;
+        }
+#endif
         p = malloc(size);
         if (p != NULL) {
             return p;
@@ -337,6 +360,11 @@ void* DRStdlibAllocate(br_size_t size, br_uint_8 type) {
 // FUNCTION: CARM95 0x00463ea1
 void DRStdlibFree(void* mem) {
     int i;
+#ifdef DETHRACE_PHYSTEST
+    if (gPT_arena != NULL && (char*)mem >= gPT_arena && (char*)mem < gPT_arena + PT_ARENA_SIZE) {
+        return;
+    }
+#endif
     free(mem);
 }
 

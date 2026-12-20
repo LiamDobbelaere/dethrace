@@ -236,6 +236,13 @@ void CrushModelPoint(tCar_spec* pCar, int pModel_index, br_model* pModel, int pC
         default_bend_axis[k] = (k + IRandomBetween(1, 2)) % 3;
         default_bend_factor[k] = FRandomBetween(working_min_fold, working_max_fold);
     }
+#ifdef DETHRACE_PHYSTEST
+    if (pModel_index == pCar->principal_car_actor) {
+        br_vector3 bend;
+        BrVector3Set(&bend, default_bend_factor[0], default_bend_factor[1], default_bend_factor[2]);
+        PhysTest_CrushPoint(pCar, pCrush_point_index, pEnergy_vector, total_energy, &movement, &bend, target_point);
+    }
+#endif
 
     for (j = 0, the_neighbour = the_crush_point->neighbours; j < the_crush_point->number_of_neighbours; j++, the_neighbour++) {
         if (!the_neighbour->vertex_index) {

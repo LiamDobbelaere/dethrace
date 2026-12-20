@@ -131,6 +131,8 @@ static FILE* gPT_ticks;
 static FILE* gPT_crush;
 static FILE* gPT_log;
 static FILE* gPT_probe;
+static FILE* gPT_faces;
+static FILE* gPT_shape;
 static int gPT_shot_wanted = -1;
 static int gPT_crush_count;
 static int gPT_normalise_reset;
@@ -324,6 +326,44 @@ static int PT_CarOwner(void) {
 
 /* DoGame's own order, without its screens: the player's car (as a new game loads it), the race, no opponents, the
  * player alone on the grid, then the race. */
+/* Every registered material in address order: BRender's prepare sorts a model's faces by their material's address. */
+static br_material* gPT_mats[4096];
+static int gPT_nmats;
+
+static br_uint_32 BR_CALLBACK PT_MaterialCB(br_material* pMat, void* pArg) {
+    if (gPT_nmats < 4096) {
+        gPT_mats[gPT_nmats++] = pMat;
+    }
+    return 0;
+}
+
+static int PT_PtrCompare(const void* p1, const void* p2) {
+    uintptr_t a = (uintptr_t)*(br_material**)p1;
+    uintptr_t b = (uintptr_t)*(br_material**)p2;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+static void PT_DumpMaterials(void) {
+    FILE* f;
+    int i;
+
+    f = PT_Open("materials.txt");
+    if (f == NULL) {
+        return;
+    }
+    gPT_nmats = 0;
+    BrMaterialEnum(NULL, (br_material_enum_cbfn*)PT_MaterialCB, NULL);
+    qsort(gPT_mats, gPT_nmats, sizeof(gPT_mats[0]), PT_PtrCompare);
+    for (i = 0; i < gPT_nmats; i++) {
+        fprintf(f, "%d %p %s\n", i, (void*)gPT_mats[i], gPT_mats[i]->identifier != NULL ? gPT_mats[i]->identifier : "(null)");
+    }
+    {
+        extern br_material* gDefault_track_material;
+        fprintf(f, "default %p gDefault_track_material\n", (void*)gDefault_track_material);
+    }
+    fclose(f);
+}
+
 void PhysTest_DoGame(void) {
     tRace_result result;
 
@@ -331,6 +371,14 @@ void PhysTest_DoGame(void) {
     gPT_crush = PT_Open("crush.csv");
     gPT_log = PT_Open("log.txt");
     gPT_probe = PT_Open("probe.csv");
+    gPT_faces = PT_Open("faces.csv");
+    gPT_shape = PT_Open("shape.csv");
+    if (gPT_shape != NULL) {
+        fprintf(gPT_shape, "scenario,t,crush,i,x,y,z\n");
+    }
+    if (gPT_faces != NULL) {
+        fprintf(gPT_faces, "scenario,t,start,i,mat,flags,nx,ny,nz,d,v0x,v0y,v0z,v1x,v1y,v1z,v2x,v2y,v2z\n");
+    }
     if (gPT_probe != NULL) {
         fprintf(gPT_probe, "scenario,t,probe,d0,d1,d2,d3,w0x,w0y,w0z,w1x,w1y,w1z,w2x,w2y,w2z,w3x,w3y,w3z,m00,m01,m02,m10,m11,m12,m20,m21,m22,m30,m31,m32,wp2x,wp2y,wp2z\n");
     }
@@ -373,6 +421,18 @@ void PhysTest_DoGame(void) {
     gCurrent_race.opponent_list[0].car_spec = &gProgram_state.current_car;
     PT_STAGE("InitRace");
     InitRace();
+    PT_DumpMaterials();
+    if (gPT_log != NULL) {
+        int a;
+        tCar_spec* car = &gProgram_state.current_car;
+        fprintf(gPT_log, "actors %d principal %d\n", car->car_actor_count, car->principal_car_actor);
+        for (a = 0; a < car->car_actor_count; a++) {
+            fprintf(gPT_log, "actor %d %s min_distance_squared %g crush_points %d vertices %d\n", a,
+                car->car_model_actors[a].actor->identifier ? car->car_model_actors[a].actor->identifier : "-",
+                car->car_model_actors[a].min_distance_squared, car->car_model_actors[a].crush_data.number_of_crush_points,
+                car->car_model_actors[a].actor->model ? car->car_model_actors[a].actor->model->nvertices : 0);
+        }
+    }
     PT_STAGE("SetInitialPositions");
     SetInitialPositions(&gCurrent_race);
     SwitchToRealResolution();
@@ -459,6 +519,14 @@ static void PT_Place(tCar_spec* pCar, tPT_scenario* pS) {
     gPT_crush_count = 0;
     gPT_normalise_reset = 1;
     gPT_slide_reset = 1;
+    /* The shared face list (gFace_list__car) starts again too: its fill level carries everything gathered since the
+     * program started, and decides when it wraps. A new generation makes every car and non-car gather again. */
+    {
+        extern int gFace_count;
+        extern int gFace_num__car;
+        gFace_count = 0;
+        gFace_num__car += 2;
+    }
     if (gPT_log != NULL) {
         /* Full precision (%.9g round-trips a float): the mount's runner places its car from these. */
         fprintf(gPT_log, "scenario %s: at %.9g %.9g %.9g yaw %.9g v %.9g %.9g %.9g M %.9g cmpos %.9g %.9g %.9g\n", pS->name,
@@ -478,7 +546,15 @@ void PhysTest_Finish(void) {
     if (gPT_probe != NULL) {
         fclose(gPT_probe);
     }
+    if (gPT_faces != NULL) {
+        fclose(gPT_faces);
+    }
+    if (gPT_shape != NULL) {
+        fclose(gPT_shape);
+    }
     if (gPT_log != NULL) {
+        extern size_t PhysTest_ArenaUsed(void);
+        fprintf(gPT_log, "arena %llu of %llu bytes\n", (unsigned long long)PhysTest_ArenaUsed(), (unsigned long long)1 << 30);
         fprintf(gPT_log, "done\n");
         fclose(gPT_log);
     }
@@ -654,6 +730,19 @@ void PhysTest_AfterPhysicsStep(void) {
         fprintf(gPT_ticks, ",%.7f,%.7f,%.7f,%.7f,%.6f,%.6f,%.7f,%.7f\n", f0 ? f0->normal.v[0] : 0.f, f0 ? f0->normal.v[1] : 0.f,
             f0 ? f0->normal.v[2] : 0.f, f0 ? f0->d : 0.f, f0 ? f0->v[0].v[0] : 0.f, f0 ? f0->v[0].v[2] : 0.f,
             f1 ? f1->normal.v[1] : 0.f, f1 ? f1->d : 0.f);
+        /* Every face the car's box gathered, in order, to full precision. */
+        if (gPT_faces != NULL) {
+            for (i = car->box_face_start; i < car->box_face_end; i++) {
+                tFace_ref* fr = &gFace_list__car[i];
+                fprintf(gPT_faces, "%s,%.3f,%d,%d,%c,%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n",
+                    s->name, (float)(int)(gLast_mechanics_time + gRace_start - gPT_scenario_start) / 1000.0f,
+                    car->box_face_start, i - car->box_face_start,
+                    fr->material != NULL && fr->material->identifier != NULL && fr->material->identifier[0] ? fr->material->identifier[0] : '-', fr->flags,
+                    fr->normal.v[0], fr->normal.v[1], fr->normal.v[2], fr->d,
+                    fr->v[0].v[0], fr->v[0].v[1], fr->v[0].v[2], fr->v[1].v[0], fr->v[1].v[1], fr->v[1].v[2],
+                    fr->v[2].v[0], fr->v[2].v[1], fr->v[2].v[2]);
+            }
+        }
     }
 }
 
@@ -706,10 +795,39 @@ void PhysTest_Crush(tCar_spec* pCar, br_vector3* pPosition, br_vector3* pForce_c
     if (s->has_seed) {
         srand(s->seed + 7919u * (unsigned)gPT_crush_count);
     }
+    /* The shape the crush starts from: the box's z range (i -1), the extra points (i -2 on), the body's vertices. */
+    if (gPT_shape != NULL) {
+        br_model* model = pCar->car_model_actors[pCar->principal_car_actor].actor->model;
+        int i;
+        fprintf(gPT_shape, "%s,%.3f,%d,-1,%.9g,%.9g,0\n", s->name, PT_Time(), gPT_crush_count, pCar->bounds[1].min.v[2], pCar->bounds[1].max.v[2]);
+        for (i = 0; i < pCar->extra_point_num; i++) {
+            fprintf(gPT_shape, "%s,%.3f,%d,%d,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count, -2 - i,
+                pCar->extra_points[i].v[0], pCar->extra_points[i].v[1], pCar->extra_points[i].v[2]);
+        }
+        for (i = 0; i < model->nvertices; i++) {
+            fprintf(gPT_shape, "%s,%.3f,%d,%d,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count, i,
+                model->vertices[i].p.v[0], model->vertices[i].p.v[1], model->vertices[i].p.v[2]);
+        }
+    }
     gPT_crush_count++;
     fprintf(gPT_crush, "%s,%.3f,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", s->name, PT_Time(), pCar2 != NULL,
         pPosition != NULL ? pPosition->v[0] : 0.0f, pPosition != NULL ? pPosition->v[1] : 0.0f,
         pPosition != NULL ? pPosition->v[2] : 0.0f, pForce_car_space->v[0], pForce_car_space->v[1], pForce_car_space->v[2]);
+}
+
+/* CrushModelPoint on the player's principal model: the point, the energy after the wibble, the total, the point's
+ * movement, the bend factors and where the point ended up; into shape.csv (i -10). */
+void PhysTest_CrushPoint(tCar_spec* pCar, int pPoint, br_vector3* pEnergy, br_scalar pTotal, br_vector3* pMovement, br_vector3* pBend, br_vector3* pTarget) {
+    tPT_scenario* s = PT_Current();
+
+    if (gPT_active != 2 || gPT_pending || s == NULL || gPT_shape == NULL || pCar != &gProgram_state.current_car) {
+        return;
+    }
+    fprintf(gPT_shape, "%s,%.3f,%d,-10,%d,%.9g,0\n", s->name, PT_Time(), gPT_crush_count - 1, pPoint, pTotal);
+    fprintf(gPT_shape, "%s,%.3f,%d,-11,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pEnergy->v[0], pEnergy->v[1], pEnergy->v[2]);
+    fprintf(gPT_shape, "%s,%.3f,%d,-12,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pMovement->v[0], pMovement->v[1], pMovement->v[2]);
+    fprintf(gPT_shape, "%s,%.3f,%d,-13,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pBend->v[0], pBend->v[1], pBend->v[2]);
+    fprintf(gPT_shape, "%s,%.3f,%d,-14,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pTarget->v[0], pTarget->v[1], pTarget->v[2]);
 }
 
 /* DoDamage's roll for the player's car (single player): the system, the energy, the nastiness, whether it hurt. */

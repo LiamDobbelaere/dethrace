@@ -213,7 +213,8 @@ int IRandomPosNeg(int pN) {
 // IDA: float __cdecl FRandomBetween(float pA, float pB)
 // FUNCTION: CARM95 0x004c16bf
 float FRandomBetween(float pA, float pB) {
-#ifdef DETHRACE_FIX_BUGS
+    /* The physics test mode draws as the original build: over RAND_MAX + 1, as the Carmageddon 1 mount does. */
+#if defined(DETHRACE_FIX_BUGS) && !defined(DETHRACE_PHYSTEST)
     return (float)rand() * (pB - pA) / (float)RAND_MAX + pA;
 #else
     return (float)rand() * (pB - pA) / (RAND_MAX + 1) + pA;

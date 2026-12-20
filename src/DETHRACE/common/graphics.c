@@ -1,4 +1,5 @@
 #include "graphics.h"
+#include "phystest.h"
 
 #include "brender.h"
 #include "car.h"
@@ -1072,6 +1073,9 @@ void NewScreenWobble(double pAmplitude_x, double pAmplitude_y, double pPeriod) {
     gWobble_array[oldest_index].amplitude_x = pAmplitude_x;
     gWobble_array[oldest_index].amplitude_y = pAmplitude_y;
     gWobble_array[oldest_index].period = pPeriod;
+#ifdef DETHRACE_PHYSTEST
+    PhysTest_Wobble("new", gWobble_array[oldest_index].amplitude_x, gWobble_array[oldest_index].amplitude_y, gWobble_array[oldest_index].period);
+#endif
 }
 
 // IDA: void __usercall SetScreenWobble(int pWobble_x@<EAX>, int pWobble_y@<EDX>)
@@ -1136,6 +1140,16 @@ void CalculateWobblitude(tU32 pThe_time) {
         gScreen_wobble_y = -gCurrent_graf_data->cock_margin_y;
     }
     PipeSingleScreenShake(gScreen_wobble_x, gScreen_wobble_y);
+#ifdef DETHRACE_PHYSTEST
+    for (i = 0; i < COUNT_OF(gWobble_array); i++) {
+        if (gWobble_array[i].time_started != 0) {
+            break;
+        }
+    }
+    if (i < COUNT_OF(gWobble_array) || gScreen_wobble_x != 0 || gScreen_wobble_y != 0) {
+        PhysTest_Wobble("frame", gScreen_wobble_x, gScreen_wobble_y, 0);
+    }
+#endif
 }
 
 // IDA: void __usercall CalculateConcussion(tU32 pThe_time@<EAX>)

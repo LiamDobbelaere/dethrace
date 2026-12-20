@@ -133,6 +133,7 @@ static FILE* gPT_log;
 static FILE* gPT_probe;
 static FILE* gPT_faces;
 static FILE* gPT_shape;
+static FILE* gPT_wobble;
 static int gPT_shot_wanted = -1;
 static int gPT_crush_count;
 static int gPT_normalise_reset;
@@ -373,6 +374,10 @@ void PhysTest_DoGame(void) {
     gPT_probe = PT_Open("probe.csv");
     gPT_faces = PT_Open("faces.csv");
     gPT_shape = PT_Open("shape.csv");
+    gPT_wobble = PT_Open("wobble.csv");
+    if (gPT_wobble != NULL) {
+        fprintf(gPT_wobble, "scenario,t,kind,a,b,c\n");
+    }
     if (gPT_shape != NULL) {
         fprintf(gPT_shape, "scenario,t,crush,i,x,y,z\n");
     }
@@ -527,6 +532,8 @@ static void PT_Place(tCar_spec* pCar, tPT_scenario* pS) {
         gFace_count = 0;
         gFace_num__car += 2;
     }
+    /* And the screen wobbles: one started in the scenario before would run on by however many frames the placing took. */
+    ClearWobbles();
     if (gPT_log != NULL) {
         /* Full precision (%.9g round-trips a float): the mount's runner places its car from these. */
         fprintf(gPT_log, "scenario %s: at %.9g %.9g %.9g yaw %.9g v %.9g %.9g %.9g M %.9g cmpos %.9g %.9g %.9g\n", pS->name,
@@ -551,6 +558,9 @@ void PhysTest_Finish(void) {
     }
     if (gPT_shape != NULL) {
         fclose(gPT_shape);
+    }
+    if (gPT_wobble != NULL) {
+        fclose(gPT_wobble);
     }
     if (gPT_log != NULL) {
         extern size_t PhysTest_ArenaUsed(void);
@@ -828,6 +838,16 @@ void PhysTest_CrushPoint(tCar_spec* pCar, int pPoint, br_vector3* pEnergy, br_sc
     fprintf(gPT_shape, "%s,%.3f,%d,-12,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pMovement->v[0], pMovement->v[1], pMovement->v[2]);
     fprintf(gPT_shape, "%s,%.3f,%d,-13,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pBend->v[0], pBend->v[1], pBend->v[2]);
     fprintf(gPT_shape, "%s,%.3f,%d,-14,%.9g,%.9g,%.9g\n", s->name, PT_Time(), gPT_crush_count - 1, pTarget->v[0], pTarget->v[1], pTarget->v[2]);
+}
+
+/* The screen wobble: each NewScreenWobble's amounts ("new"), and each frame's gScreen_wobble_x and _y while one runs. */
+void PhysTest_Wobble(const char* pKind, double pA, double pB, double pC) {
+    tPT_scenario* s = PT_Current();
+
+    if (gPT_active != 2 || gPT_pending || s == NULL || gPT_wobble == NULL) {
+        return;
+    }
+    fprintf(gPT_wobble, "%s,%.3f,%s,%.9g,%.9g,%.9g\n", s->name, PT_Time(), pKind, pA, pB, pC);
 }
 
 /* DoDamage's roll for the player's car (single player): the system, the energy, the nastiness, whether it hurt. */
